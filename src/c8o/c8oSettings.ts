@@ -5,7 +5,7 @@ import { Subject } from 'rxjs';
 /**
  * Contains optional parameters of a C8o class instantiation.<br/>
  * Note that setters return the setting instance thereby C8oSettings can be instantiate like that:<br/>
- * new C8oSettings().setTimeout(5000).setTrustAllCertificates(true).setUseEncryption(true);
+ * new C8oSettings().setTimeout(5000).setLogRemote(false);
  *
  */
 export class C8oSettings extends C8oBase {
@@ -311,8 +311,10 @@ export class C8oSettings extends C8oBase {
     }
 
     /**
-     * Set if c8o calls variables are encrypted or not
+     * Has no effect: the server no longer supports the encryption of request parameters.
+     * When set to true, the SDK logs a warning at init.
      *
+     * @deprecated The server no longer supports the encryption of request parameters.
      * @param useEncryption
      * @returns The current <b>C8oSettings</b>, for chaining.
      */

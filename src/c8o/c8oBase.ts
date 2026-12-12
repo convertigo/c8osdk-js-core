@@ -29,7 +29,7 @@ export class C8oBase {
     protected _fullSyncUsername: string;
     protected _fullSyncPassword: string;
 
-    /* Encryption */
+    /* Encryption: no longer supported by the server, only kept to warn the application that still sets it */
     protected _useEncryption: boolean = false;
     protected _disableSSL: boolean = false;
     //noinspection JSUnusedGlobalSymbols
@@ -276,6 +276,7 @@ export class C8oBase {
             this._errorConvertigoIntoFail = c8oBase._errorConvertigoIntoFail;
             this._useworker = c8oBase.usewroker;
             this._endpointScope = c8oBase._endpointScope;
+            this._useEncryption = c8oBase._useEncryption;
             
         }
     }

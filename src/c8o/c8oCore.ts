@@ -1018,6 +1018,9 @@ export abstract class C8oCore extends C8oBase {
                     console.error("Error calling logRemoteInit", e);
                 }
                 this.c8oLogger.logMethodCall("C8o Constructor");
+                if (this._useEncryption) {
+                    this.c8oLogger.warn("C8oSettings.setUseEncryption() is deprecated and has no effect: the server no longer supports the encryption of request parameters.");
+                }
                 this.c8oFullSync = new C8oFullSyncCbl(this);
                 resolve();
                 
