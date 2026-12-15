@@ -10,6 +10,7 @@ import { C8oExceptionMessage } from "./Exception/c8oExceptionMessage";
 import { C8oRessourceNotFoundException } from "./Exception/c8oRessourceNotFoundException";
 import { C8oUnavailableLocalCacheException } from "./Exception/c8oUnavailableLocalCacheException";
 import { C8oFullSyncDatabase } from "./fullSyncDatabase";
+import { guardPouchDbBlobDetection, indexedDbStoresBlobs } from "./indexedDbBlobGuard";
 import { FullSyncDeleteDocumentParameter } from "./fullSyncDeleteDocumentParameter";
 import { FullSyncRequestable } from "./fullSyncRequestable";
 import { FullSyncDefaultResponse, FullSyncDocumentOperationResponse } from "./fullSyncResponse";
@@ -172,16 +173,30 @@ export class C8oFullSyncCbl extends C8oFullSync {
     public async getOrCreateFullSyncDatabase(databaseName: string, isLocalCache = false): Promise<C8oFullSyncDatabase> {
         let mutex = window["C8oFullSyncCbl"][databaseName] == undefined ? window["C8oFullSyncCbl"][databaseName] = new Semaphore(1) : window["C8oFullSyncCbl"][databaseName];
         await mutex.acquire();
-        let localDatabaseName: string = databaseName + this.localSuffix;
+        try {
+            let localDatabaseName: string = databaseName + this.localSuffix;
 
-        localDatabaseName = this.c8o.database.localName(localDatabaseName, true);
-        let prefix = this.c8o.prefixBase == true && isLocalCache == false ? this.c8o.session.user.name + "_" : "";
+            localDatabaseName = this.c8o.database.localName(localDatabaseName, true);
+            let prefix = this.c8o.prefixBase == true && isLocalCache == false ? this.c8o.session.user.name + "_" : "";
 
-        if (this.fullSyncDatabases[localDatabaseName] == null) {
-            this.fullSyncDatabases[localDatabaseName] = new C8oFullSyncDatabase(this.c8o, databaseName, this.fullSyncDatabaseUrlBase, this.localSuffix, prefix);
+            if (this.fullSyncDatabases[localDatabaseName] == null) {
+                if (this.c8o.couchUrl == null && !(await indexedDbStoresBlobs())) {
+                    // WebKit private browsing: see indexedDbBlobGuard.ts. The worker's own PouchDB cannot be guarded.
+                    guardPouchDbBlobDetection();
+                    if (this.c8o.usewroker && !C8oFullSyncDatabase.workerUnusable) {
+                        this.c8o.log._warn("IndexedDB refuses Blob values in this browser (private browsing?): local databases are opened on the main thread.");
+                    }
+                    C8oFullSyncDatabase.workerUnusable = true;
+                }
+                const fullSyncDatabase = new C8oFullSyncDatabase(this.c8o, databaseName, this.fullSyncDatabaseUrlBase, this.localSuffix, prefix);
+                // a database that cannot be opened is not kept: the next call tries again
+                await fullSyncDatabase.ensureOpen();
+                this.fullSyncDatabases[localDatabaseName] = fullSyncDatabase;
+            }
+            return this.fullSyncDatabases[localDatabaseName];
+        } finally {
+            mutex.release();
         }
-        mutex.release();
-        return this.fullSyncDatabases[localDatabaseName];
     }
 
     public handleFullSyncResponse(response: any, listener: C8oResponseListener): any {

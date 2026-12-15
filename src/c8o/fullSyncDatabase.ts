@@ -10,12 +10,29 @@ import {C8oLoad} from "./c8oload";
 import { C8oUtilsCore } from "./c8oUtilsCore";
 import { registerPouchDbSearchPlugin } from "./pouchdbSearchPlugin";
 import { registerPouchDbWorkerAdapter } from "./pouchdbWorkerAdapter";
+import { C8oException } from "./Exception/c8oException";
 
 
 /**
  * Created by charlesg on 10/01/2017.
  */
 export class C8oFullSyncDatabase {
+
+    /**
+     * How long the first call on a local database opened in the PouchDB worker may wait before the database is opened
+     * again on the main thread.
+     */
+    public static workerOpenTimeout = 10000;
+    /**
+     * How long the first call on a local database opened on the main thread may wait before its open is reported as
+     * failed.
+     */
+    public static openTimeout = 30000;
+    /**
+     * Set when the PouchDB worker cannot store data in this browser (IndexedDB refuses Blobs, or a database opened in
+     * the worker never answered): the local databases opened afterwards use the main thread.
+     */
+    public static workerUnusable = false;
 
     /**
      * Used to log.
@@ -34,6 +51,10 @@ export class C8oFullSyncDatabase {
      * The fullSync Database instance.
      */
     private database = null;
+    /**
+     * Whether the local database runs in the PouchDB worker.
+     */
+    private usesWorker = false;
     /**
      * Used to make pull replication (uploads changes from the local database to the remote one).
      */
@@ -65,7 +86,10 @@ export class C8oFullSyncDatabase {
         PouchDB.plugin(PouchDBFind);
         registerPouchDbSearchPlugin(PouchDB);
         var opts = {};
-        if(c8o.usewroker){
+        if(c8o.usewroker && C8oFullSyncDatabase.workerUnusable){
+            c8o.log._debug("PouchDB worker adapter cannot store data in this browser; using default adapter.");
+        }
+        else if(c8o.usewroker){
             const workerReady = registerPouchDbWorkerAdapter(PouchDB);
             if (workerReady) {
                 opts["adapter"] = "worker";
@@ -126,11 +150,47 @@ export class C8oFullSyncDatabase {
                 if (opts["adapter"] === "worker" && !("originalName" in opts)) {
                     opts["originalName"] = this.databaseName;
                 }
+                this.usesWorker = opts["adapter"] === "worker";
                 this.database = new PouchDB(this.databaseName, opts);
                 this.c8o.log._debug("PouchDb launched normally");
             }
         } catch (error) {
             throw error;
+        }
+    }
+
+    /**
+     * Waits until the local database answers. A database opened in the PouchDB worker that does not answer in time
+     * (or answers with an error) is opened again on the main thread, and so are the next ones. A database that still
+     * cannot be opened rejects with a C8oException instead of leaving every call on it waiting forever.
+     */
+    public async ensureOpen(): Promise<void> {
+        if (this.c8o.couchUrl != null) {
+            return;
+        }
+        const timeout = this.usesWorker ? C8oFullSyncDatabase.workerOpenTimeout : C8oFullSyncDatabase.openTimeout;
+        let timer;
+        try {
+            await Promise.race([
+                this.database.info(),
+                new Promise((resolve, reject) => {
+                    timer = setTimeout(() => reject(new Error("no answer after " + timeout + " ms")), timeout);
+                })
+            ]);
+        } catch (error) {
+            const reason = error != null && error.message != null ? error.message : String(error);
+            if (this.usesWorker) {
+                this.c8o.log._warn("Local database " + this.databaseName + " could not be opened in the PouchDB worker (" + reason + "); opening it on the main thread.");
+                C8oFullSyncDatabase.workerUnusable = true;
+                this.usesWorker = false;
+                this.database = new PouchDB(this.databaseName);
+                this.c8o.log._debug("PouchDb launched normally");
+                return this.ensureOpen();
+            }
+            this.c8o.log._error("Local database " + this.databaseName + " could not be opened (" + reason + ").");
+            throw new C8oException("Failed to open the local database " + this.databaseName + ": " + reason, error instanceof Error ? error : null);
+        } finally {
+            clearTimeout(timer);
         }
     }
 
