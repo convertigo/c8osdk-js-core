@@ -128,10 +128,25 @@ export class C8oManagerNetwork {
             ? Math.min(this.reachableRetryDelay * 2, C8oManagerNetwork.reachableRetryMax)
             : C8oManagerNetwork.reachableRetryMin;
         this.c8o.log._debug("[C8oManagerNetwork] endpoint not reachable, next check in " + this.reachableRetryDelay + "ms");
-        this.reachableRetryTimer = setTimeout(() => {
+        // With zone.js (Angular), the pending timer is armed in the root zone so that it does not keep the application
+        // zone busy (an application that never becomes stable, a waitForAsync test that never ends) while the endpoint
+        // is down; the check itself runs back in the zone that scheduled it, as the "online" listener does.
+        const zones = (globalThis as any).Zone;
+        const root = zones != null ? zones.root : null;
+        const zone = zones != null ? zones.current : null;
+        const check = () => {
             this.reachableRetryTimer = null;
             this.updateReachable();
+        };
+        const arm = () => setTimeout(() => {
+            if (zone != null && zone !== root) {
+                zone.run(check);
+            }
+            else {
+                check();
+            }
         }, this.reachableRetryDelay);
+        this.reachableRetryTimer = root != null ? root.run(arm) : arm();
     }
 
     private clearReachableRetry(): void {

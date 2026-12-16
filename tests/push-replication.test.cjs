@@ -190,3 +190,31 @@ test("a push canceled on request ends in an error, not ok", async () => {
     assert.equal(call.ok, false, "a canceled push answered ok");
     assert.equal(call.error, "CANCELLED");
 });
+
+test("with zone.js, the next endpoint check is armed outside the application zone and runs back in it", async () => {
+    const { c8o } = await setup();
+    // a minimal zone.js: Angular waits for the timers of its zone, so a check repeated while the endpoint is down must
+    // not keep that zone busy (an application never stable, a waitForAsync test that never ends)
+    const ran = [];
+    const zoneOf = (name) => ({ name, run(fn) { const previous = globalThis.Zone.current; globalThis.Zone.current = this; ran.push(name); try { return fn(); } finally { globalThis.Zone.current = previous; } } });
+    const root = zoneOf("root"), app = zoneOf("app");
+    globalThis.Zone = { root, current: app };
+    const timers = [];
+    const realSetTimeout = globalThis.setTimeout;
+    globalThis.setTimeout = function (fn, ms, ...rest) { timers.push({ zone: globalThis.Zone?.current?.name, ms }); return realSetTimeout(fn, ms, ...rest); };
+    try {
+        c8o.reachable = false;
+        goOffline();
+        goOnline();
+        await until(() => c8o.network.status == C8oNetworkStatus.NotReachable, 1000, "NotReachable");
+        await until(() => timers.some((t) => t.ms === C8oManagerNetwork.reachableRetryMin), 1000, "the next check to be armed");
+        const retry = timers.find((t) => t.ms === C8oManagerNetwork.reachableRetryMin);
+        assert.equal(retry.zone, "root", "the next check was armed in the application zone");
+        c8o.reachable = true;
+        await until(() => c8o.network.status == C8oNetworkStatus.Reachable, 2000, "Reachable");
+        assert.ok(ran.includes("app"), "the check did not run back in the application zone");
+    } finally {
+        globalThis.setTimeout = realSetTimeout;
+        delete globalThis.Zone;
+    }
+});
