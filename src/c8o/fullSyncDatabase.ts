@@ -595,6 +595,8 @@ export class C8oFullSyncDatabase {
         const parametersObj: Object = {};
         //stop replication if exists
         if (fullSyncReplication.replication != null) {
+            // replaced by this newer request: a push stopped this way never answers ok
+            C8oFullSyncDatabase.markCanceled(fullSyncReplication.replication, "replaced");
             fullSyncReplication.replication.cancel();
         }
         this._id = id;
@@ -674,6 +676,23 @@ export class C8oFullSyncDatabase {
                 parameters[C8oCore.ENGINE_PARAMETER_PROGRESS] = progress;
                 (c8oResponseListener as C8oResponseProgressListener).onProgressResponse(progress, parameters);
             }).on("complete", (info) => {
+                if (!fullSyncReplication.pull && !continuous && (info?.status == "cancelled" || rep.cancelled == true)) {
+                    // a push canceled before its end never answers ok: nothing tells that its documents reached the server
+                    if(mutex != undefined){
+                        mutex.release();
+                    }
+                    const reason = rep.c8oCancelReason;
+                    if (reason == "stopped") {
+                        // stopped by the network or the session: restarted by restartReplications, which answers then
+                        this.c8o.log._trace("Push replication stopped before its end, it waits to be restarted");
+                    }
+                    else {
+                        this.c8o.log._trace("Push replication canceled before its end (" + (reason || "canceled") + ")");
+                        handler();
+                        reject("CANCELLED");
+                    }
+                    return;
+                }
                 progress.finished = true;
                 progress.total = info.docs_read;
                 progress.current = info.docs_written;
@@ -742,7 +761,8 @@ export class C8oFullSyncDatabase {
                         mutex.release();
                     }
                     this.c8o.log._trace("Replication is finished, modifying its state");
-                    if(!this.manual_canceled){
+                    // a push that reaches this point is complete (a canceled one stopped above)
+                    if(!fullSyncReplication.pull || !this.manual_canceled){
                         handler();
                     }
                 }
@@ -829,10 +849,21 @@ export class C8oFullSyncDatabase {
     /**
      * cancel Push Replication
      */
-    public cancelPushReplication(): void {
+    public cancelPushReplication(reason: string = "canceled"): void {
         if (this.pushFullSyncReplication.replication != undefined) {
             this.manual_canceled = true;
+            C8oFullSyncDatabase.markCanceled(this.pushFullSyncReplication.replication, reason);
             this.pushFullSyncReplication.replication.cancel();
+        }
+    }
+
+    /**
+     * Keeps why a replication is canceled (the first reason wins): "stopped" by the network or the session (it is
+     * restarted), "replaced" by a newer request of the same type, or "canceled" on request.
+     */
+    private static markCanceled(replication: any, reason: string): void {
+        if (replication != null && replication.c8oCancelReason == null && replication.cancelled != true) {
+            replication.c8oCancelReason = reason;
         }
     }
 

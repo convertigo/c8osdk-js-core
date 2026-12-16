@@ -53,7 +53,33 @@ export class C8oManagerDatabase {
             rep.finished = true;
         }
         this.replications[user.name].push(rep);
-        return [canceled, handler, id];
+        return [canceled, handler, id, rep];
+    }
+
+    /**
+     * A request to cancel the replications of a type on a database is never registered nor replayed: it drops the
+     * requests of that type that wait for the network, so a cancel sent offline cannot stop, once the network is
+     * back, a replication started after it. A dropped push answers "CANCELLED".
+     * @param fullSyncDatabase The database
+     * @param type The type of replication (sync, pull, push)
+     */
+    public dropWaitingRequests(fullSyncDatabase, type: string): void {
+        const user = this.c8o.session.user;
+        const reps: Array<C8oReplicationStatus> = this.replications[user.name];
+        if (reps == null) {
+            return;
+        }
+        this.replications[user.name] = reps.filter((rep) => {
+            if (rep.database === fullSyncDatabase && rep.type == type && rep.canceled == true && rep.finished != true) {
+                this.c8o.log._trace("[c8oManagerDatabase] dropping the " + type + " request waiting for the network on " + rep.database.getdatabseName);
+                rep.finished = true;
+                if (rep.fail != null) {
+                    rep.fail("CANCELLED");
+                }
+                return false;
+            }
+            return true;
+        });
     }
 
     public cancelAndPopRequest(id){
@@ -85,8 +111,18 @@ export class C8oManagerDatabase {
      */
     async restartReplications(user: string) {
         if (this.replications[user] != undefined) {
+            // the last request of each type on each database: a push is not replaced by a later pull of the same base
             var lastsDistinctsReps = {};
-            this.replications[user].forEach((rep)=>{lastsDistinctsReps[rep.database.databaseName] = rep});
+            this.replications[user].forEach((rep)=>{
+                const key = rep.database.databaseName + "|" + rep.type;
+                const previous = lastsDistinctsReps[key];
+                if (previous != null && previous !== rep && previous.finished != true && previous.fail != null) {
+                    // replaced by a later request of the same type before its end: it never answers ok
+                    previous.finished = true;
+                    previous.fail("CANCELLED");
+                }
+                lastsDistinctsReps[key] = rep;
+            });
             this.replications[user] = Object.keys(lastsDistinctsReps).map(e => lastsDistinctsReps[e]);
 
             for(let i in lastsDistinctsReps){
@@ -115,7 +151,12 @@ export class C8oManagerDatabase {
                                     rep.finished = false;
                                     rep.canceled = false;
                                     rep.manual_canceled = false;
-                                    rep.database.startPushReplication(rep.parameters, rep.listener, handler2, rep.id, this.mutexCreateReplication);
+                                    rep.database.startPushReplication(rep.parameters, rep.listener, handler2, rep.id, this.mutexCreateReplication)
+                                        .catch((error) => {
+                                            if (rep.fail != null) {
+                                                rep.fail(error);
+                                            }
+                                        });
 
                                     break;
                                 case "pull":
@@ -156,7 +197,8 @@ export class C8oManagerDatabase {
                             case "push":
                                 this.c8o.log._trace("[stopReplications] stopping replication for database " + rep.database.getdatabseName + " and verb push " + (rep.parameters["continuous"] == true ? "in continous mode" : "since replication was not finished"));
                                 rep.canceled = true;
-                                rep.database.cancelPushReplication();
+                                // stopped, not canceled: the push waits to be restarted once the network is back
+                                rep.database.cancelPushReplication("stopped");
                                 break;
                             case "pull":
                                 this.c8o.log._trace("[stopReplications] stopping replication for database " + rep.database.getdatabseName + " and verb pull " + (rep.parameters["continuous"] == true ? "in continous mode" : "since replication was not finished"));
@@ -176,6 +218,12 @@ export class C8oManagerDatabase {
      */
     removeReplications(user: string) {
         this.stopReplications(user);
+        for (let rep of this.replications[user] || []) {
+            if (rep.finished != true && rep.fail != null) {
+                rep.finished = true;
+                rep.fail("CANCELLED");
+            }
+        }
         delete this.replications[user];
         this.c8o.log._trace("[removeReplications] replications for user " + user + "has been removed and stopped");
     }

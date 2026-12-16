@@ -2,9 +2,19 @@ import { C8oCore } from "./c8oCore";
 import { C8oNetworkStatus } from "./c8oNetworkStatus"
 
 export class C8oManagerNetwork {
+    /**
+     * First and longest delay before the endpoint is checked again while the browser is online but the endpoint did
+     * not answer (NotReachable): the delay doubles after each failed check.
+     */
+    public static reachableRetryMin = 1000;
+    public static reachableRetryMax = 60000;
+
     private c8o: C8oCore;
     private _status: C8oNetworkStatus;
     private _listen = false;
+    private reachableRetryTimer: any = null;
+    private reachableRetryDelay = 0;
+    private reachableCheck = 0;
 
     constructor(c8o: C8oCore) {
         this.c8o = c8o;
@@ -15,9 +25,7 @@ export class C8oManagerNetwork {
      */
     public async init(){
         this.listen();
-        let reachable = await this.checkReachable();
-        let online = window.navigator.onLine;
-        this.status = (reachable == true ? C8oNetworkStatus.Reachable : (online == true? C8oNetworkStatus.NotReachable : C8oNetworkStatus.Offline));
+        await this.updateReachable();
     }
 
     /**
@@ -79,17 +87,58 @@ export class C8oManagerNetwork {
 
 
     private async processOnline(){
-        let reachable = await this.checkReachable();
-        if(reachable){
-            this.status = C8oNetworkStatus.Reachable;
-        }
-        else{
-            this.status = C8oNetworkStatus.NotReachable;
-        }
+        this.reachableRetryDelay = 0;
+        await this.updateReachable();
     }
 
     private async processOffline(){
+        this.reachableCheck++;
+        this.clearReachableRetry();
         this.status = C8oNetworkStatus.Offline;
+    }
+
+    /**
+     * Checks the endpoint and sets the status. While the browser is online and the endpoint does not answer (the first
+     * request after a reconnection often fails), the check is made again later, so the replications waiting for the
+     * network start as soon as the endpoint answers, without waiting for another "online" event.
+     */
+    private async updateReachable(): Promise<void> {
+        const check = ++this.reachableCheck;
+        this.clearReachableRetry();
+        const reachable = await this.checkReachable();
+        if (check != this.reachableCheck) {
+            // an "offline" event or a newer check came meanwhile: it decides
+            return;
+        }
+        if (reachable) {
+            this.reachableRetryDelay = 0;
+            this.status = C8oNetworkStatus.Reachable;
+        }
+        else if (window.navigator.onLine == true) {
+            this.status = C8oNetworkStatus.NotReachable;
+            this.scheduleReachableRetry();
+        }
+        else {
+            this.status = C8oNetworkStatus.Offline;
+        }
+    }
+
+    private scheduleReachableRetry(): void {
+        this.reachableRetryDelay = this.reachableRetryDelay > 0
+            ? Math.min(this.reachableRetryDelay * 2, C8oManagerNetwork.reachableRetryMax)
+            : C8oManagerNetwork.reachableRetryMin;
+        this.c8o.log._debug("[C8oManagerNetwork] endpoint not reachable, next check in " + this.reachableRetryDelay + "ms");
+        this.reachableRetryTimer = setTimeout(() => {
+            this.reachableRetryTimer = null;
+            this.updateReachable();
+        }, this.reachableRetryDelay);
+    }
+
+    private clearReachableRetry(): void {
+        if (this.reachableRetryTimer != null) {
+            clearTimeout(this.reachableRetryTimer);
+            this.reachableRetryTimer = null;
+        }
     }
 
     public async checkReachable(): Promise<boolean> {

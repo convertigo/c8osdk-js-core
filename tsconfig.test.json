@@ -1,0 +1,17 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "module": "commonjs",
+    "esModuleInterop": true,
+    "outDir": "tests/build",
+    "declaration": false,
+    "sourceMap": false
+  },
+  "files": [
+    "src/c8o/c8oFullSync.ts",
+    "src/c8o/c8oManagerDatabase.ts",
+    "src/c8o/c8oManagerNetwork.ts",
+    "src/c8o/fullSyncDatabase.ts",
+    "src/c8o/fullSyncRequestable.ts"
+  ]
+}

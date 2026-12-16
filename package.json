@@ -14,7 +14,8 @@
         "clean": "rimraf bundles coverage src/c8o/*.d.ts src/c8o/*.metadata.json src/c8o/*.js src/c8o/*.js.map src/c8o/*.ngsummary.json src/*.d.ts src/*.metadata.json src/*.js src/*.js.map src/*.ngsummary.json",
         "prepare": "npm run clean && tsc -p . && npm run build",
         "build": "webpack && cp bundles/index.umd.js bundles/index.js",
-        "build-dev": "tsc -p ."
+        "build-dev": "tsc -p .",
+        "test": "tsc -p tsconfig.test.json && node --test tests/*.test.cjs"
     },
     "keywords": [
         "MBaaS",
@@ -56,7 +57,9 @@
     "devDependencies": {
         "@types/jasmine": "^5.1.0",
         "@types/lodash": "4.14.161",
+        "fake-indexeddb": "^6.2.9",
         "jasmine-core": "^5.13.0",
+        "js-sha256": "0.9.0",
         "karma": "^6.4.4",
         "karma-chrome-launcher": "^3.2.0",
         "karma-coverage": "^2.2.1",

@@ -2,7 +2,8 @@ import { C8oCore, FullSyncPolicy } from "./c8oCore";
 import { C8oFullSyncChangeListener } from "./c8oFullSyncChangeListener";
 import { C8oFullSyncTranslator } from "./c8oFullSyncTranslator";
 import { C8oLocalCacheResponse } from "./c8oLocalCacheResponse";
-import { C8oResponseJsonListener, C8oResponseListener } from "./c8oResponse";
+import { C8oProgress } from "./c8oProgress";
+import { C8oResponseJsonListener, C8oResponseListener, C8oResponseProgressListener } from "./c8oResponse";
 import { C8oUtilsCore, Semaphore } from "./c8oUtilsCore";
 import { C8oCouchBaseLiteException } from "./Exception/c8oCouchBaseLiteException";
 import { C8oException } from "./Exception/c8oException";
@@ -561,6 +562,11 @@ export class C8oFullSyncCbl extends C8oFullSync {
 
     public async handleSyncRequest(databaseName: string, parameters: Object, c8oResponseListener: C8oResponseListener): Promise<any> {
         const fullSyncDatabase: C8oFullSyncDatabase = await this.getOrCreateFullSyncDatabase(databaseName);
+        if (parameters["cancel"] == true) {
+            this.c8o.database.dropWaitingRequests(fullSyncDatabase, "sync");
+            fullSyncDatabase.cancelSyncReplication();
+            return this.answerCancel(parameters, c8oResponseListener);
+        }
         let resp = this.c8o.database.registerRequest(c8oResponseListener, parameters, "sync", fullSyncDatabase);
         if (!resp[0]) {
             this.c8o.session.mutexCheckSession.acquire();
@@ -574,6 +580,11 @@ export class C8oFullSyncCbl extends C8oFullSync {
 
     public async handleReplicatePullRequest(databaseName: string, parameters: Object, c8oResponseListener: C8oResponseListener): Promise<any> {
         const fullSyncDatabase: C8oFullSyncDatabase = await this.getOrCreateFullSyncDatabase(databaseName);
+        if (parameters["cancel"] == true) {
+            this.c8o.database.dropWaitingRequests(fullSyncDatabase, "pull");
+            fullSyncDatabase.cancelPullReplication();
+            return this.answerCancel(parameters, c8oResponseListener);
+        }
         let resp = this.c8o.database.registerRequest(c8oResponseListener, parameters, "pull", fullSyncDatabase);
         if (!resp[0]) {
             this.c8o.session.mutexCheckSession.acquire();
@@ -587,15 +598,40 @@ export class C8oFullSyncCbl extends C8oFullSync {
 
     public async handleReplicatePushRequest(databaseName: string, parameters: Object, c8oResponseListener: C8oResponseListener): Promise<any> {
         const fullSyncDatabase: C8oFullSyncDatabase = await this.getOrCreateFullSyncDatabase(databaseName);
+        if (parameters["cancel"] == true) {
+            this.c8o.database.dropWaitingRequests(fullSyncDatabase, "push");
+            fullSyncDatabase.cancelPushReplication();
+            return this.answerCancel(parameters, c8oResponseListener);
+        }
         let resp = this.c8o.database.registerRequest(c8oResponseListener, parameters, "push", fullSyncDatabase);
-        if (!resp[0]) {
-            this.c8o.session.mutexCheckSession.acquire();
-            return fullSyncDatabase.startPushReplication(parameters, c8oResponseListener, resp[1], resp[2], this.c8o.session.mutexCheckSession);
+        const rep = resp[3];
+        // ends in error when the push is canceled, replaced or dropped before its end; answers through the listener
+        // once the push reaches its end, possibly after being stopped and restarted by the network
+        return new Promise((resolve, reject) => {
+            rep.fail = reject;
+            if (!resp[0]) {
+                this.c8o.session.mutexCheckSession.acquire();
+                fullSyncDatabase.startPushReplication(parameters, c8oResponseListener, resp[1], resp[2], this.c8o.session.mutexCheckSession)
+                    .then(resolve, reject);
+            }
+            else {
+                this.c8o.log._trace("[c8ofullsync] waiting for network to start replication");
+            }
+        });
+    }
+
+    /**
+     * Answers a request to cancel a replication: the cancel itself succeeded.
+     */
+    private answerCancel(parameters: Object, c8oResponseListener: C8oResponseListener): Promise<any> {
+        this.c8o.log._trace("[c8ofullsync] replication canceled on request");
+        const progress: C8oProgress = new C8oProgress();
+        progress.finished = true;
+        progress.status = "canceled";
+        if (c8oResponseListener != null && c8oResponseListener instanceof C8oResponseProgressListener) {
+            c8oResponseListener.onProgressResponse(progress, parameters);
         }
-        else {
-            this.c8o.log._trace("[c8ofullsync] waiting for network to start replication");
-            return new Promise(() => { });
-        }
+        return Promise.resolve({ok: true});
     }
 
     public handleResetDatabaseRequest(databaseName: string): Promise<FullSyncDefaultResponse> {
