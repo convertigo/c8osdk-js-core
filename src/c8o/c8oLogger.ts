@@ -274,11 +274,10 @@ export class C8oLogger {
         this.pInit.then(async()=>{
             this.initDone = true;
 
-            let count: number = 0;
-            const listSize: number = this.pending_remoteLogs.count();
             const logsArray = new Array<any>();
     
-            while (count < listSize && count < C8oLogger.REMOTE_LOG_LIMIT) {
+            // the limit counts the messages to send, the loop ends with the messages to read
+            while (this.pending_remoteLogs.count() > 0 && logsArray.length < C8oLogger.REMOTE_LOG_LIMIT) {
                 const logLvl = this.pending_remoteLogsLevel.pop();
                 const mvar = this.pending_remoteLogs.pop();
     
@@ -287,7 +286,6 @@ export class C8oLogger {
                 }
                 if (this.isLoggableRemote(logLvl)) {
                     logsArray.push(mvar);
-                    count += 1;
                 }
     
             }
